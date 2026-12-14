@@ -1,0 +1,47 @@
+bundle:
+  name: customer-data-pipeline
+
+include:
+  - resources/*.yml
+
+# The workspace host is deliberately absent: bundles do not allow variables in
+# authentication fields. Supply it with a CLI profile or DATABRICKS_HOST.
+variables:
+  catalog:
+    description: Existing Unity Catalog catalog for this environment.
+  service_principal:
+    description: Application ID of the service principal that runs test and prod.
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+  test:
+    mode: production
+    run_as:
+      service_principal_name: ${var.service_principal}
+
+  prod:
+    mode: production
+    run_as:
+      service_principal_name: ${var.service_principal}
+    # Refuse any deployment or destroy that would delete stored data.
+    resources:
+      schemas:
+        raw:
+          lifecycle:
+            prevent_destroy: true
+        bronze:
+          lifecycle:
+            prevent_destroy: true
+        silver:
+          lifecycle:
+            prevent_destroy: true
+        gold:
+          lifecycle:
+            prevent_destroy: true
+      volumes:
+        raw_files:
+          lifecycle:
+            prevent_destroy: true

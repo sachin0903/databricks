@@ -1,0 +1,28 @@
+# Development mode prefixes schema names per user, so refer to a schema through
+# its resource (for example ${resources.schemas.raw.name}), never by literal name.
+resources:
+  schemas:
+    raw:
+      catalog_name: ${var.catalog}
+      name: raw
+      comment: Original source files and file-level metadata.
+    bronze:
+      catalog_name: ${var.catalog}
+      name: bronze
+      comment: Source records as ingested, with ingestion metadata.
+    silver:
+      catalog_name: ${var.catalog}
+      name: silver
+      comment: Validated, standardised and deduplicated records.
+    gold:
+      catalog_name: ${var.catalog}
+      name: gold
+      comment: Business-ready datasets.
+
+  volumes:
+    raw_files:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.raw.name}
+      name: files
+      volume_type: MANAGED
+      comment: Original CSV files, organised by source and ingestion date.
