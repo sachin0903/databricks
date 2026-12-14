@@ -1,0 +1,81 @@
+name: Deploy to prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA to deploy. Leave empty for the latest commit on main.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  # Only a commit that was successfully deployed to test may go to prod.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      commit: ${{ steps.tested.outputs.commit }}
+    steps:
+      - name: Require the main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main."
+          exit 1
+      - name: Require a successful test deployment
+        id: tested
+        env:
+          COMMIT: ${{ inputs.commit || github.sha }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit must be a full 40-character SHA."
+            exit 1
+          fi
+          runs=$(gh run list --workflow deploy-test.yml --branch main --commit "$COMMIT" \
+            --status success --json databaseId --jq length)
+          if [[ "$runs" -eq 0 ]]; then
+            echo "::error::$COMMIT has not been successfully deployed to test."
+            exit 1
+          fi
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write # Lets the job sign in to Databricks without a stored secret.
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_BUNDLE_TARGET: prod
+      BUNDLE_VAR_catalog: ${{ vars.BUNDLE_VAR_CATALOG }}
+      BUNDLE_VAR_service_principal: ${{ vars.DATABRICKS_CLIENT_ID }}
+    steps:
+      - name: Check environment settings
+        run: |
+          : "${DATABRICKS_HOST:?Set DATABRICKS_HOST in the prod environment}"
+          : "${DATABRICKS_CLIENT_ID:?Set DATABRICKS_CLIENT_ID in the prod environment}"
+          : "${BUNDLE_VAR_catalog:?Set BUNDLE_VAR_CATALOG in the prod environment}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: databricks/setup-cli@f4149eb6f0fc4dea80433c0bbdc4b543dbcb9848 # v1.31.0
+        with:
+          version: 1.31.0
+      - run: databricks bundle validate
+      # Without --auto-approve, a deployment that would delete data fails.
+      - run: databricks bundle deploy

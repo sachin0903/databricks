@@ -1,9 +1,9 @@
 name: CI
 
+# Merges to main are checked by deploy-dev.yml, which calls this workflow.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read

@@ -1,0 +1,47 @@
+name: Deploy to dev
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write # Lets the job sign in to Databricks without a stored secret.
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_BUNDLE_TARGET: dev
+      BUNDLE_VAR_catalog: ${{ vars.BUNDLE_VAR_CATALOG }}
+      BUNDLE_VAR_service_principal: ${{ vars.DATABRICKS_CLIENT_ID }}
+    steps:
+      - name: Check environment settings
+        run: |
+          : "${DATABRICKS_HOST:?Set DATABRICKS_HOST in the dev environment}"
+          : "${DATABRICKS_CLIENT_ID:?Set DATABRICKS_CLIENT_ID in the dev environment}"
+          : "${BUNDLE_VAR_catalog:?Set BUNDLE_VAR_CATALOG in the dev environment}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: databricks/setup-cli@f4149eb6f0fc4dea80433c0bbdc4b543dbcb9848 # v1.31.0
+        with:
+          version: 1.31.0
+      - run: databricks bundle validate
+      # Without --auto-approve, a deployment that would delete data fails.
+      - run: databricks bundle deploy

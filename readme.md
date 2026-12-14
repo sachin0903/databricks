@@ -48,19 +48,60 @@ string are rejected.
 
 ## Deployment
 
-The bundle creates the four schemas and the Raw Volume. The catalog must already
-exist. Deployment needs the Databricks CLI and these settings:
+The bundle creates the four schemas and the Raw Volume. Each catalog must already
+exist.
 
-| Setting | Targets | Purpose |
+| Workflow | Runs | Deploys to |
 |---|---|---|
-| `DATABRICKS_HOST` or a CLI profile | all | Workspace to deploy to |
-| `BUNDLE_VAR_catalog` | all | Catalog for the environment |
-| `BUNDLE_VAR_service_principal` | all (any value in dev) | Identity that runs test and prod |
+| `ci.yml` | On pull requests, and before dev and test deployments | Nothing |
+| `deploy-dev.yml` | On every merge to `main` | dev |
+| `deploy-test.yml` | On demand, from `main` | test |
+| `deploy-prod.yml` | On demand, for a commit already deployed to test | prod |
+
+To redeploy an earlier version to prod, give `deploy-prod.yml` its full commit SHA.
+
+A deployment that would delete a schema or volume fails. Review and run such a
+change by hand.
+
+### One-time setup
+
+Do this for each of `dev`, `test` and `prod`:
+
+1. In Databricks, create a service principal with access to the workspace, and
+   grant it `USE CATALOG` and `CREATE SCHEMA` on that environment's catalog only.
+2. In GitHub, create an environment with the same name. Allow deployments only
+   from `main`, and add a required reviewer to `prod`.
+3. Add these variables to the GitHub environment. None of them is a secret.
+
+   | Variable | Value |
+   |---|---|
+   | `DATABRICKS_HOST` | Workspace URL |
+   | `DATABRICKS_CLIENT_ID` | Application ID of the service principal |
+   | `BUNDLE_VAR_CATALOG` | Catalog name |
+
+4. Let the GitHub environment sign in as the service principal:
+
+   ```sh
+   databricks account service-principal-federation-policy create <SP_NUMERIC_ID> --json '{
+     "oidc_policy": {
+       "issuer": "https://token.actions.githubusercontent.com",
+       "audiences": ["<DATABRICKS_ACCOUNT_ID>"],
+       "subject": "repo:<org>@<org-id>/<repo>@<repo-id>:environment:<environment>"
+     }
+   }'
+   ```
+
+   Repositories created before 15 July 2026 use `repo:<org>/<repo>:environment:<environment>`.
+   See [Databricks: GitHub Actions authentication](https://docs.databricks.com/aws/en/dev-tools/auth/provider-github).
+
+### From your own machine
+
+Deploy only to dev. This creates your own copy, separate from the one GitHub deploys.
 
 ```sh
+databricks auth login --host https://<workspace-url>
+export BUNDLE_VAR_catalog=<dev-catalog>
+export BUNDLE_VAR_service_principal=unused   # required by the bundle, ignored in dev
 databricks bundle validate --target dev
 databricks bundle deploy --target dev
 ```
-
-The host is not tied to the target, so check the workspace shown by `validate`
-before deploying.
